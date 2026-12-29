@@ -1,0 +1,28 @@
+# Build outputs
+build/
+bin/
+dist/
+*.o
+*.obj
+*.res
+*.exe
+*.dll
+*.lib
+*.a
+*.pdb
+*.ilk
+*.exp
+*.log
+
+# IDE / OS
+.vscode/
+.vs/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
+
+# Temporary captures
+scratch/
+*.bmp
+!screenshots/*.png

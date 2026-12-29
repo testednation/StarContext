@@ -1,0 +1,146 @@
+name: Release StarContext
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MinGW-w64 (x64 & x86)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+            mingw-w64-i686-gcc
+            mingw-w64-i686-binutils
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build x64, x86, and XP SP3 binaries + PE Audit
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $msysRoot = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
+          New-Item -ItemType Directory -Force -Path bin, build, dist | Out-Null
+
+          function Audit-ZeroDep($objdump, $pe) {
+            $leaf = Split-Path -Leaf $pe
+            $dump = & $objdump -p $pe | Out-String
+            if ($dump -match 'libgcc_s|libstdc\+\+|libwinpthread') {
+              throw "MinGW runtime DLL leak detected in $leaf"
+            }
+            Write-Host "  [Zero-Dep PASS] $leaf"
+          }
+
+          $commonSrcs = @('src/common/menu_model.cpp', 'src/common/config.cpp')
+          $appSrcs = @(
+            'src/app/main.cpp', 'src/app/themes.cpp', 'src/app/shell_enum.cpp',
+            'src/app/builtin_actions.cpp', 'src/app/popup_window.cpp', 'src/app/studio_window.cpp'
+          ) + $commonSrcs
+          $hookSrcs = @('src/hook/hook_dll.cpp') + $commonSrcs
+          $winLibs = @('-lgdi32','-luser32','-lshell32','-lole32','-luuid','-ladvapi32','-lshlwapi','-lcomctl32')
+          $staticTail = @('-Wl,-Bstatic','-lstdc++','-lpthread','-Wl,-Bdynamic')
+
+          foreach ($t in @('x64','x86','xp')) {
+            $msysBin = if ($t -eq 'x64') { Join-Path $msysRoot 'mingw64\bin' } else { Join-Path $msysRoot 'mingw32\bin' }
+            $env:PATH = "$msysBin;$env:PATH"
+            $gxx = Join-Path $msysBin 'g++.exe'
+            $windres = Join-Path $msysBin 'windres.exe'
+            $objdump = Join-Path $msysBin 'objdump.exe'
+            $isXp = ($t -eq 'xp')
+            $winver = if ($isXp) { @('-DSTARCONTEXT_XP=1','-D_WIN32_WINNT=0x0501','-DNTDDI_VERSION=0x05010300') } else { @('-D_WIN32_WINNT=0x0A00','-DNTDDI_VERSION=0x0A00000D') }
+            $common = @('-std=c++20','-O2','-Wall','-Wextra','-Wno-missing-field-initializers','-Wno-cast-function-type','-DUNICODE','-D_UNICODE','-DWIN32_LEAN_AND_MEAN','-static','-static-libgcc','-static-libstdc++') + $winver
+
+            $resObj = "build/StarContext_$t.res"
+            & $windres -I src/common src/common/StarContext.rc -O coff -o $resObj
+            if ($LASTEXITCODE -ne 0) { throw "windres failed ($t)" }
+
+            $exeName = switch ($t) { 'x64' { 'StarContext.exe' } 'x86' { 'StarContext-x86.exe' } 'xp' { 'StarContext-xp.exe' } }
+            $dllName = switch ($t) { 'x64' { 'StarContextHook64.dll' } 'x86' { 'StarContextHook32.dll' } 'xp' { 'StarContextHookXP.dll' } }
+            $subExe = if ($isXp) { @('-Wl,--subsystem,console:5.01') } else { @('-Wl,--subsystem,console') }
+            $subDll = if ($isXp) { @('-Wl,--subsystem,windows:5.01') } else { @() }
+
+            & $gxx $common $subExe $appSrcs $resObj -o "bin/$exeName" $winLibs $staticTail
+            if ($LASTEXITCODE -ne 0) { throw "EXE build failed ($t)" }
+
+            & $gxx -shared $common $subDll $hookSrcs -o "bin/$dllName" -luser32 -ladvapi32 -lshlwapi $staticTail
+            if ($LASTEXITCODE -ne 0) { throw "DLL build failed ($t)" }
+
+            Audit-ZeroDep $objdump "bin/$exeName"
+            Audit-ZeroDep $objdump "bin/$dllName"
+          }
+
+          Write-Host "Running Windows x64 runtime self-test..."
+          Push-Location bin
+          & .\StarContext.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Self-test failed" }
+          Pop-Location
+
+      - name: Build Inno Setup Installer & Portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DMyAppVersion=$version" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+          $stage = "dist/StarContext-$version"
+          New-Item -ItemType Directory -Force -Path "$stage/sdk" | Out-Null
+          Copy-Item bin/StarContext.exe, bin/StarContextHook64.dll, bin/StarContext-x86.exe, bin/StarContextHook32.dll, bin/StarContext-xp.exe, bin/StarContextHookXP.dll, VERSION, README.md "$stage/"
+          Copy-Item src/sdk/starcontext_api.h "$stage/sdk/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/StarContext-$version-portable.zip" -Force
+
+          Copy-Item bin/StarContext.exe "dist/StarContext-$version-x64.exe"
+          Copy-Item bin/StarContext-x86.exe "dist/StarContext-$version-x86.exe"
+          Copy-Item bin/StarContext-xp.exe "dist/StarContext-$version-xp.exe"
+
+          Push-Location dist
+          $files = @(
+            "StarContext-$version-Setup.exe",
+            "StarContext-$version-portable.zip",
+            "StarContext-$version-x64.exe",
+            "StarContext-$version-x86.exe",
+            "StarContext-$version-xp.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            "$h  $f"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/StarContext-*-Setup.exe
+            dist/StarContext-*-portable.zip
+            dist/StarContext-*-x64.exe
+            dist/StarContext-*-x86.exe
+            dist/StarContext-*-xp.exe
+            dist/SHA256SUMS.txt
