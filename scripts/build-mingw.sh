@@ -103,7 +103,7 @@ build_target() {
     fi
 
     "$gxx" "${flags[@]}" "${sub_exe[@]}" "${APP_SRCS[@]}" "${xp_extra[@]}" "$res" -o "bin/$exe_out" "${WIN_LIBS[@]}" "${STATIC_TAIL[@]}"
-    "$gxx" -shared "${flags[@]}" "${sub_dll[@]}" "${HOOK_SRCS[@]}" "${xp_extra[@]}" -o "bin/$dll_out" -luser32 -ladvapi32 -lshlwapi "${STATIC_TAIL[@]}"
+    "$gxx" -shared -Wl,--kill-at "${flags[@]}" "${sub_dll[@]}" "${HOOK_SRCS[@]}" "${xp_extra[@]}" -o "bin/$dll_out" -luser32 -ladvapi32 -lshlwapi "${STATIC_TAIL[@]}"
 
     if [[ "$is_xp" == "1" ]]; then
         audit_xp_pe "$objdump" "bin/$exe_out"
