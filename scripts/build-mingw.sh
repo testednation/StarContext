@@ -97,8 +97,13 @@ build_target() {
     local res="build/StarContext_${tag}.res"
     "$windres" -I src/common src/common/StarContext.rc -O coff -o "$res"
 
-    "$gxx" "${flags[@]}" "${sub_exe[@]}" "${APP_SRCS[@]}" "$res" -o "bin/$exe_out" "${WIN_LIBS[@]}" "${STATIC_TAIL[@]}"
-    "$gxx" -shared "${flags[@]}" "${sub_dll[@]}" "${HOOK_SRCS[@]}" -o "bin/$dll_out" -luser32 -ladvapi32 -lshlwapi "${STATIC_TAIL[@]}"
+    local xp_extra=()
+    if [[ "$is_xp" == "1" ]]; then
+        xp_extra=(src/common/xp_shims.cpp)
+    fi
+
+    "$gxx" "${flags[@]}" "${sub_exe[@]}" "${APP_SRCS[@]}" "${xp_extra[@]}" "$res" -o "bin/$exe_out" "${WIN_LIBS[@]}" "${STATIC_TAIL[@]}"
+    "$gxx" -shared "${flags[@]}" "${sub_dll[@]}" "${HOOK_SRCS[@]}" "${xp_extra[@]}" -o "bin/$dll_out" -luser32 -ladvapi32 -lshlwapi "${STATIC_TAIL[@]}"
 
     if [[ "$is_xp" == "1" ]]; then
         audit_xp_pe "$objdump" "bin/$exe_out"

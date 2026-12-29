@@ -97,10 +97,12 @@ jobs:
             $subExe = if ($isXp) { @('-Wl,--subsystem,console:5.01') } else { @('-Wl,--subsystem,console') }
             $subDll = if ($isXp) { @('-Wl,--subsystem,windows:5.01') } else { @() }
 
-            & $gxx $common $subExe $appSrcs $resObj -o "bin/$exeName" $winLibs $staticTail
+            $xpExtra = if ($isXp) { @('src/common/xp_shims.cpp') } else { @() }
+
+            & $gxx $common $subExe $appSrcs $xpExtra $resObj -o "bin/$exeName" $winLibs $staticTail
             if ($LASTEXITCODE -ne 0) { throw "EXE build failed ($t)" }
 
-            & $gxx -shared $common $subDll $hookSrcs -o "bin/$dllName" -luser32 -ladvapi32 -lshlwapi $staticTail
+            & $gxx -shared $common $subDll $hookSrcs $xpExtra -o "bin/$dllName" -luser32 -ladvapi32 -lshlwapi $staticTail
             if ($LASTEXITCODE -ne 0) { throw "DLL build failed ($t)" }
 
             if ($isXp) {
