@@ -34,7 +34,7 @@ std::string get_default_config_path() {
 
 void print_usage() {
     std::printf(
-        "StarContext v%s (%s) - Drop-In Context Menu Replacement for Windows & Local Shells\n"
+        "StarContext v%s (%s) [%s] - Drop-In Context Menu Replacement for Windows XP-11 & Local Shells\n"
         "Usage:\n"
         "  StarContext.exe                                  Launch Visual Studio Configurator\n"
         "  StarContext.exe --show <path1> [path2...]        Pop up unified menu from any local shell/CLI\n"
@@ -42,14 +42,102 @@ void print_usage() {
         "  StarContext.exe --at <x>,<y>                     Anchor popup at screen coordinates\n"
         "  StarContext.exe --daemon [--scope=<mode>]        Run resident IPC + local-shell hook daemon\n"
         "                                                   Modes: default | local-shell | explorer | all\n"
+        "  StarContext.exe --hook-worker                    Lightweight 32-bit WoW64/XP hook helper process\n"
+        "  StarContext.exe --auto-copy on|off               Enable/disable Auto-Copy File Path on Highlight\n"
+        "  StarContext.exe --copy-format=<fmt>              Path format: win | quoted | posix | name\n"
         "  StarContext.exe --detect-shell                   Inspect active local shell & running hosts\n"
         "  StarContext.exe --audit                          Audit registered shell extensions & latency\n"
         "  StarContext.exe --win11-unified on|off           Toggle Win11 single-tier unified menu override\n"
         "  StarContext.exe --theme=<id>                     Select theme (win11-mica-dark, win11-mica-light,\n"
         "                                                   starcontext-obsidian, nord-frost, classic-compact, high-contrast)\n"
-        "  StarContext.exe --shot <out.bmp> [--tab=0|1|2]   Render 1280x800 showcase screenshot BMP\n"
+        "  StarContext.exe --shot <out.bmp> [--tab=0..3]    Render 1280x800 showcase screenshot BMP\n"
         "  StarContext.exe --self-test                      Run built-in verification self-tests\n",
-        STARCONTEXT_VERSION_STR, STARCONTEXT_PUBLISHER);
+        STARCONTEXT_VERSION_STR, STARCONTEXT_PUBLISHER, starctx::build_arch_label());
+}
+
+struct HighlightWatcherCtx {
+    starctx::Config cfg;
+    HANDLE hShutdown = nullptr;
+};
+
+// Background thread for UX Tweak: Auto-Copy File Path on Highlight (Explorer & Local Shells)
+DWORD WINAPI HighlightWatcherThread(LPVOID param) {
+    auto* wctx = static_cast<HighlightWatcherCtx*>(param);
+    if (!wctx) return 0;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    std::string pending_key;
+    std::string last_copied_key;
+    DWORD pending_since = 0;
+
+    while (WaitForSingleObject(wctx->hShutdown, 120) != WAIT_OBJECT_0) {
+        std::vector<std::string> paths;
+        std::string dir;
+        if (!starctx::query_foreground_shell_selection(paths, dir) || paths.empty()) {
+            pending_key.clear();
+            continue;
+        }
+        starctx::SelectionContext sc;
+        sc.paths = paths;
+        sc.directory = dir;
+        std::string formatted = starctx::format_auto_copy_paths(sc, wctx->cfg.auto_copy_format);
+        if (formatted.empty() || formatted == last_copied_key) continue;
+
+        DWORD now = GetTickCount();
+        if (formatted != pending_key) {
+            pending_key = formatted;
+            pending_since = now;
+        } else if ((now - pending_since) >= wctx->cfg.auto_copy_dwell_ms) {
+            if (starctx::auto_copy_selection_if_allowed(nullptr, sc, wctx->cfg)) {
+                last_copied_key = formatted;
+            }
+        }
+    }
+
+    CoUninitialize();
+    delete wctx;
+    return 0;
+}
+
+int run_hook_worker(unsigned int scope_flags) {
+    // Lightweight 32-bit/XP hook worker: keeps WH_CALLWNDPROC alive for 32-bit apps (including WoW64 on x64 Windows)
+    HWND cw = GetConsoleWindow();
+    if (cw) ShowWindow(cw, SW_HIDE);
+    FreeConsole();
+
+#ifdef _WIN64
+    HMODULE hHook = LoadLibraryW(L"StarContextHook64.dll");
+#elif defined(STARCONTEXT_XP)
+    HMODULE hHook = LoadLibraryW(L"StarContextHookXP.dll");
+    if (!hHook) hHook = LoadLibraryW(L"StarContextHook32.dll");
+#else
+    HMODULE hHook = LoadLibraryW(L"StarContextHook32.dll");
+    if (!hHook) hHook = LoadLibraryW(L"StarContextHookXP.dll");
+#endif
+    if (!hHook) return 1;
+
+    auto fnInstall = reinterpret_cast<InstallHook_t>(GetProcAddress(hHook, "StarContext_InstallHook"));
+    auto fnUninstall = reinterpret_cast<UninstallHook_t>(GetProcAddress(hHook, "StarContext_UninstallHook"));
+    if (!fnInstall || !fnInstall(scope_flags)) {
+        FreeLibrary(hHook);
+        return 1;
+    }
+
+    HANDLE hShutdown = CreateEventW(nullptr, TRUE, FALSE, STARCONTEXT_EVENT_SHUTDOWN);
+    MSG msg{};
+    while (WaitForSingleObject(hShutdown, 0) != WAIT_OBJECT_0) {
+        DWORD w = MsgWaitForMultipleObjects(1, &hShutdown, FALSE, 250, QS_ALLINPUT);
+        if (w == WAIT_OBJECT_0) break;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if (fnUninstall) fnUninstall();
+    if (hShutdown) CloseHandle(hShutdown);
+    FreeLibrary(hHook);
+    return 0;
 }
 
 int run_ipc_daemon(const starctx::Config& cfg, bool keep_console) {
@@ -66,13 +154,16 @@ int run_ipc_daemon(const starctx::Config& cfg, bool keep_console) {
         FreeConsole();
     }
 
-    // Load companion StarContextHook DLL (matching architecture)
+    // Load companion StarContextHook DLL (matching architecture: x64, x86, or XP SP3)
 #ifdef _WIN64
     const wchar_t* hookDll = L"StarContextHook64.dll";
+#elif defined(STARCONTEXT_XP)
+    const wchar_t* hookDll = L"StarContextHookXP.dll";
 #else
     const wchar_t* hookDll = L"StarContextHook32.dll";
 #endif
     HMODULE hHook = LoadLibraryW(hookDll);
+    if (!hHook) hHook = LoadLibraryW(L"StarContextHook32.dll");
     if (!hHook) hHook = LoadLibraryW(L"StarContextHookXP.dll");
 
     InstallHook_t fnInstall = hHook ? reinterpret_cast<InstallHook_t>(GetProcAddress(hHook, "StarContext_InstallHook")) : nullptr;
@@ -82,8 +173,42 @@ int run_ipc_daemon(const starctx::Config& cfg, bool keep_console) {
         fnInstall(cfg.hook_scope);
     }
 
-    auto localShell = starctx::detect_active_local_shell();
     HANDLE hShutdown = CreateEventW(nullptr, TRUE, FALSE, STARCONTEXT_EVENT_SHUTDOWN);
+
+#ifdef _WIN64
+    // On 64-bit Windows, optionally spawn the 32-bit WoW64 hook worker so 32-bit apps/file dialogs are also hooked!
+    PROCESS_INFORMATION wowPi{};
+    bool spawnedWow64 = false;
+    if (cfg.enable_wow64_32bit_bridge) {
+        wchar_t exeDir[MAX_PATH * 2]{};
+        DWORD dn = GetModuleFileNameW(nullptr, exeDir, static_cast<DWORD>(sizeof(exeDir) / sizeof(exeDir[0])));
+        if (dn > 0) {
+            std::wstring base(exeDir, dn);
+            size_t sl = base.find_last_of(L"\\/");
+            std::wstring x86Exe = ((sl == std::wstring::npos) ? L"." : base.substr(0, sl)) + L"\\StarContext-x86.exe";
+            if (GetFileAttributesW(x86Exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                std::wstring cmd = L"\"" + x86Exe + L"\" --hook-worker";
+                STARTUPINFOW si{};
+                si.cb = sizeof(si);
+                std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+                cmdBuf.push_back(L'\0');
+                if (CreateProcessW(x86Exe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                                   CREATE_NO_WINDOW, nullptr, nullptr, &si, &wowPi)) {
+                    spawnedWow64 = true;
+                }
+            }
+        }
+    }
+#endif
+
+    // Optional background thread for Auto-Copy File Path on Highlight
+    HANDLE hWatcher = nullptr;
+    if (cfg.auto_copy_on_highlight) {
+        auto* wctx = new HighlightWatcherCtx{cfg, hShutdown};
+        hWatcher = CreateThread(nullptr, 0, HighlightWatcherThread, wctx, 0, nullptr);
+    }
+
+    auto localShell = starctx::detect_active_local_shell();
 
     while (WaitForSingleObject(hShutdown, 0) != WAIT_OBJECT_0) {
         HANDLE hPipe = CreateNamedPipeW(
@@ -170,6 +295,17 @@ int run_ipc_daemon(const starctx::Config& cfg, bool keep_console) {
         CloseHandle(hPipe);
     }
 
+    if (hWatcher) {
+        WaitForSingleObject(hWatcher, 1000);
+        CloseHandle(hWatcher);
+    }
+#ifdef _WIN64
+    if (spawnedWow64) {
+        WaitForSingleObject(wowPi.hProcess, 1000);
+        CloseHandle(wowPi.hThread);
+        CloseHandle(wowPi.hProcess);
+    }
+#endif
     if (fnUninstall) fnUninstall();
     if (hHook) FreeLibrary(hHook);
     if (hShutdown) CloseHandle(hShutdown);
@@ -190,7 +326,7 @@ int run_self_test() {
         }
     };
 
-    std::printf("StarContext v%s Runtime Self-Test\n", STARCONTEXT_VERSION_STR);
+    std::printf("StarContext v%s [%s] Runtime Self-Test\n", STARCONTEXT_VERSION_STR, starctx::build_arch_label());
 
     // 1. Local shell detection
     auto shell = starctx::detect_active_local_shell();
@@ -227,9 +363,25 @@ int run_self_test() {
     auto matches = starctx::filter_menu_items(model.items, "sha");
     check(!matches.empty(), "Type-to-filter fuzzy search finds SHA-256 action");
 
-    // 6. Hook DLL loadable + exports present (if present alongside exe)
+    // 6. Auto-copy on highlight & Smart Clipboard Guard
+    starctx::SelectionContext sc;
+    sc.paths = {"C:\\Users\\Dev\\demo.exe"};
+    check(starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::QuotedPath) == "\"C:\\Users\\Dev\\demo.exe\"" &&
+          starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::PosixPath) == "/mnt/c/Users/Dev/demo.exe" &&
+          starctx::looks_like_filesystem_path("C:\\Windows\\notepad.exe") &&
+          !starctx::looks_like_filesystem_path("my-secret-password-123"),
+          "Auto-Copy path formatter & Smart Clipboard Guard verified");
+
+    // 7. XP-safe font resolution
+    check(starctx::ui_font_face() != nullptr && starctx::mono_font_face() != nullptr,
+          "XP/Win11 adaptive UI & monospace font resolver valid");
+
+    // 8. Hook DLL loadable + exports present (matching arch: 64-bit, 32-bit, or XP SP3)
 #ifdef _WIN64
     HMODULE hHook = LoadLibraryW(L"StarContextHook64.dll");
+#elif defined(STARCONTEXT_XP)
+    HMODULE hHook = LoadLibraryW(L"StarContextHookXP.dll");
+    if (!hHook) hHook = LoadLibraryW(L"StarContextHook32.dll");
 #else
     HMODULE hHook = LoadLibraryW(L"StarContextHook32.dll");
     if (!hHook) hHook = LoadLibraryW(L"StarContextHookXP.dll");
@@ -256,6 +408,7 @@ int main(int argc, char** argv) {
     cfg.load_from_file(cfg_path);
 
     bool mode_daemon = false;
+    bool mode_hook_worker = false;
     bool mode_show = false;
     bool mode_bg = false;
     bool mode_audit = false;
@@ -276,11 +429,13 @@ int main(int argc, char** argv) {
             CoUninitialize();
             return 0;
         } else if (arg == "--version" || arg == "-v") {
-            std::printf("StarContext %s\n", STARCONTEXT_VERSION_STR);
+            std::printf("StarContext %s (%s)\n", STARCONTEXT_VERSION_STR, starctx::build_arch_label());
             CoUninitialize();
             return 0;
         } else if (arg == "--daemon") {
             mode_daemon = true;
+        } else if (arg == "--hook-worker") {
+            mode_hook_worker = true;
         } else if (arg == "--keep-console") {
             keep_console = true;
         } else if (arg == "--shift") {
@@ -291,6 +446,15 @@ int main(int argc, char** argv) {
             mode_audit = true;
         } else if (arg == "--self-test") {
             mode_selftest = true;
+        } else if (arg == "--auto-copy" && i + 1 < argc) {
+            std::string v = starctx::to_lower_ascii(argv[++i]);
+            cfg.auto_copy_on_highlight = (v == "on" || v == "1" || v == "true");
+        } else if (arg.rfind("--copy-format=", 0) == 0) {
+            std::string f = starctx::to_lower_ascii(arg.substr(14));
+            if (f == "quoted") cfg.auto_copy_format = starctx::AutoCopyFormat::QuotedPath;
+            else if (f == "posix" || f == "wsl") cfg.auto_copy_format = starctx::AutoCopyFormat::PosixPath;
+            else if (f == "name" || f == "filename") cfg.auto_copy_format = starctx::AutoCopyFormat::FilenameOnly;
+            else cfg.auto_copy_format = starctx::AutoCopyFormat::WindowsPath;
         } else if (arg.rfind("--theme=", 0) == 0) {
             cfg.theme_id = arg.substr(8);
         } else if (arg.rfind("--scope=", 0) == 0) {
@@ -332,8 +496,11 @@ int main(int argc, char** argv) {
 
     if (mode_selftest) {
         rc = run_self_test();
+    } else if (mode_hook_worker) {
+        rc = run_hook_worker(cfg.hook_scope);
     } else if (mode_detect) {
         auto info = starctx::detect_active_local_shell();
+        std::printf("Build Architecture : %s\n", starctx::build_arch_label());
         std::printf("Active Local Shell : %s (PID %u)\n", info.active_shell_exe.c_str(), info.shell_window_pid);
         std::printf("Custom Local Shell : %s\n", info.is_custom_local_shell ? "YES (non-explorer)" : "NO (explorer.exe)");
         std::printf("HKCU Winlogon Shell: %s\n", info.winlogon_hkcu_shell.empty() ? "(unset)" : info.winlogon_hkcu_shell.c_str());
@@ -356,11 +523,11 @@ int main(int argc, char** argv) {
         st.config_path = cfg_path;
         st.shell_info = starctx::detect_active_local_shell();
         if (st.shell_info.active_shell_exe == "explorer.exe" || st.shell_info.active_shell_exe.empty()) {
-            st.shell_info.active_shell_exe = "StarDesktop.exe (Local Shell) + explorer.exe";
+            st.shell_info.active_shell_exe = "StarDesktop.exe + explorer.exe";
         }
         starctx::enumerate_registered_extensions(st.profiler);
         starctx::populate_demo_profiler_if_sparse(st.profiler);
-        st.active_tab = static_cast<starctx::StudioTab>(shot_tab % 3);
+        st.active_tab = static_cast<starctx::StudioTab>(shot_tab % 4);
         st.preview_shift_held = shift_flag;
         bool ok = starctx::render_studio_screenshot_bmp(shot_path, st, 1280, 800);
         std::printf("Screenshot render -> %s (%s)\n", shot_path.c_str(), ok ? "OK" : "FAILED");

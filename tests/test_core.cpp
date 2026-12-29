@@ -187,6 +187,51 @@ int main() {
                "ShellProfiler aggregates peak latency and ranks slow handlers first");
     }
 
+    // 8. v0.2.0 UX Tweaks: Auto-Copy on Highlight, Smart Clipboard Guard & INI persistence
+    {
+        starctx::SelectionContext sc;
+        sc.paths = {"C:\\Users\\Dev\\My Build.iso", "D:\\Data\\notes.txt"};
+        sc.directory = "C:\\Users\\Dev";
+        expect(starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::WindowsPath) ==
+                   "C:\\Users\\Dev\\My Build.iso\r\nD:\\Data\\notes.txt",
+               "Auto-Copy WindowsPath joins multi-selection with CRLF");
+        expect(starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::QuotedPath) ==
+                   "\"C:\\Users\\Dev\\My Build.iso\"\r\n\"D:\\Data\\notes.txt\"",
+               "Auto-Copy QuotedPath quotes each highlighted path");
+        expect(starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::PosixPath) ==
+                   "/mnt/c/Users/Dev/My Build.iso\r\n/mnt/d/Data/notes.txt",
+               "Auto-Copy PosixPath converts each drive path to /mnt/<drv>/...");
+        expect(starctx::format_auto_copy_paths(sc, starctx::AutoCopyFormat::FilenameOnly) ==
+                   "My Build.iso\r\nnotes.txt",
+               "Auto-Copy FilenameOnly extracts basenames cleanly");
+
+        expect(starctx::looks_like_filesystem_path(""),
+               "Smart Clipboard Guard allows overwriting empty clipboard");
+        expect(starctx::looks_like_filesystem_path("C:\\Program Files\\StarContext\\StarContext.exe"),
+               "Smart Clipboard Guard recognizes Windows drive path");
+        expect(starctx::looks_like_filesystem_path("\\\\nas01\\share\\archive.zip"),
+               "Smart Clipboard Guard recognizes UNC network path");
+        expect(starctx::looks_like_filesystem_path("/mnt/c/Users/Dev/file.txt"),
+               "Smart Clipboard Guard recognizes POSIX/WSL path");
+        expect(!starctx::looks_like_filesystem_path("Dear team, please review Q4 numbers!"),
+               "Smart Clipboard Guard protects non-path user clipboard prose");
+
+        auto c1 = starctx::Config::make_default();
+        c1.auto_copy_on_highlight = true;
+        c1.auto_copy_format = starctx::AutoCopyFormat::PosixPath;
+        c1.auto_copy_dwell_ms = 150;
+        c1.auto_copy_preserve_non_paths = false;
+        c1.middle_click_runs_shift_verb = false;
+        c1.enable_wow64_32bit_bridge = true;
+        std::string ini = c1.serialize_ini();
+        starctx::Config c2;
+        expect(c2.load_from_ini_text(ini) && c2.auto_copy_on_highlight &&
+                   c2.auto_copy_format == starctx::AutoCopyFormat::PosixPath &&
+                   c2.auto_copy_dwell_ms == 150 && !c2.auto_copy_preserve_non_paths &&
+                   !c2.middle_click_runs_shift_verb && c2.enable_wow64_32bit_bridge,
+               "Config INI round-trip preserves all v0.2.0 UX tweak & WoW64 settings");
+    }
+
     std::printf("\nResult: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

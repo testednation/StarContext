@@ -1,5 +1,6 @@
 #include "popup_window.h"
 #include "shell_enum.h"
+#include "builtin_actions.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -125,28 +126,39 @@ void draw_popup_surface(HDC hdc, const RECT& bounds, const MenuModel& model,
     // Outer container with subtle border
     fill_round_rect(hdc, bounds, 12, theme.bg_surface, theme.border, true);
 
+    const wchar_t* face = ui_font_face();
     HFONT fTitle = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     HFONT fBody  = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     HFONT fBold  = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     HFONT fSmall = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     HFONT fMini  = CreateFontW(-10, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     HGDIOBJ oldFont = SelectObject(hdc, fBody);
 
     int x0 = bounds.left + m.pad;
     int x1 = bounds.right - m.pad;
     int y = bounds.top + m.pad;
 
-    // 1. Header summary + Active Local Shell badge
+    // 1. Header summary + Active Local Shell badge + Auto-Copied Path pill
     if (m.header_h > 0) {
         RECT hrc = {x0, y, x1, y + m.header_h - 4};
         fill_round_rect(hdc, hrc, 8, theme.bg_panel, theme.border, false);
 
-        RECT titleRc = {hrc.left + 10, hrc.top + 4, hrc.right - 10, hrc.top + 21};
+        int titleRight = hrc.right - 10;
+        if (state.auto_copied_badge || cfg.auto_copy_on_highlight) {
+            RECT cpRc = {hrc.right - 84, hrc.top + 5, hrc.right - 6, hrc.top + 21};
+            fill_round_rect(hdc, cpRc, 5, theme.badge_ok_bg, theme.badge_ok_fg, false);
+            SelectObject(hdc, fMini);
+            SetTextColor(hdc, theme.badge_ok_fg);
+            DrawTextW(hdc, L"PATH COPIED", -1, &cpRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            titleRight = cpRc.left - 6;
+        }
+
+        RECT titleRc = {hrc.left + 10, hrc.top + 4, titleRight, hrc.top + 21};
         SelectObject(hdc, fTitle);
         SetTextColor(hdc, theme.text_primary);
         std::wstring summary = utf8_to_wide(model.context.summary_header());
@@ -444,6 +456,20 @@ LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         RECT rc; GetClientRect(hwnd, &rc);
         int x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
         int y = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+
+        // UX Tweak: Click selection header to copy full path (Shift+Click: filename only)
+        PopupMetrics m = measure_popup_surface(*ctx->model, *ctx->cfg, ctx->state);
+        if (ctx->cfg->click_header_copies_path && m.header_h > 0 &&
+            y >= m.pad && y < m.pad + m.header_h - 4 && x >= m.pad && x <= rc.right - m.pad) {
+            AutoCopyFormat fmt = ctx->state.shift_held ? AutoCopyFormat::FilenameOnly : ctx->cfg->auto_copy_format;
+            std::string txt = format_auto_copy_paths(ctx->model->context, fmt);
+            if (!txt.empty() && copy_utf8_to_clipboard(hwnd, txt)) {
+                ctx->state.auto_copied_badge = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+
         int np = hit_test_pin(*ctx, x, y, rc.right, rc.bottom);
         if (np >= 0) {
             ctx->result.accepted = true;
@@ -468,7 +494,36 @@ LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
         return 0;
     }
+    case WM_MBUTTONDOWN: {
+        // UX Tweak: Middle-click runs the Shift-morphed / elevated alternate verb directly!
+        if (!ctx->cfg->middle_click_runs_shift_verb) return 0;
+        RECT rc; GetClientRect(hwnd, &rc);
+        int x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+        int y = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+        int nr = hit_test_row(*ctx, x, y, rc.right);
+        auto matches = filter_menu_items(ctx->model->items, ctx->state.filter_query);
+        if (nr >= 0 && nr < static_cast<int>(matches.size())) {
+            const auto& fm = matches[nr];
+            const MenuItem& it = (fm.child_index >= 0) ? ctx->model->items[fm.item_index].children[fm.child_index]
+                                                       : ctx->model->items[fm.item_index];
+            if (it.enabled) {
+                ctx->result.accepted = true;
+                ctx->result.shift_held = true;
+                ctx->result.chosen_item = it;
+                ctx->done = true;
+            }
+        }
+        return 0;
+    }
     case WM_KEYDOWN: {
+        if (wParam == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            std::string txt = format_auto_copy_paths(ctx->model->context, ctx->cfg->auto_copy_format);
+            if (!txt.empty() && copy_utf8_to_clipboard(hwnd, txt)) {
+                ctx->state.auto_copied_badge = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
         if (wParam == VK_ESCAPE) {
             ctx->done = true;
             return 0;
@@ -573,6 +628,13 @@ PopupSelectionResult show_interactive_popup(HWND owner, const MenuModel& model,
     ctx.state.shift_held = model.context.shift_held || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
     ctx.state.hover_index = 0;
 
+    // UX Tweak: Auto-copy highlighted file path when opening menu if enabled
+    if (cfg.auto_copy_on_highlight) {
+        if (auto_copy_selection_if_allowed(owner, model.context, cfg)) {
+            ctx.state.auto_copied_badge = true;
+        }
+    }
+
     PopupMetrics m = measure_popup_surface(model, cfg, ctx.state);
 
     // Clamp to screen work area and flip quick-action strip to bottom if spawning near bottom edge!
@@ -583,7 +645,7 @@ PopupSelectionResult show_interactive_popup(HWND owner, const MenuModel& model,
     if (x + m.width > scrW - 8) x = std::max(8, scrW - m.width - 8);
     if (y + m.height > scrH - 8) {
         y = std::max(8, screen_y - m.height);
-        ctx.state.strip_at_bottom = true;
+        if (cfg.smart_edge_flip) ctx.state.strip_at_bottom = true;
     }
 
     HWND hwnd = CreateWindowExW(

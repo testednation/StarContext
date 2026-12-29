@@ -11,6 +11,7 @@ enum class StudioTab {
     MenuDesigner = 0,
     ExtensionProfiler = 1,
     LocalShellHooks = 2,
+    UxTweaksAndXp = 3,
 };
 
 struct StudioAppState {

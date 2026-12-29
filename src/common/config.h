@@ -30,6 +30,13 @@ struct ExtensionTameRule {
     uint32_t max_latency_ms = 120;
 };
 
+enum class AutoCopyFormat {
+    WindowsPath = 0,
+    QuotedPath  = 1,
+    PosixPath   = 2,
+    FilenameOnly = 3,
+};
+
 struct Config {
     std::string theme_id = "win11-mica-dark";
     unsigned int hook_scope = SC_SCOPE_DEFAULT;
@@ -43,6 +50,18 @@ struct Config {
     bool enable_shift_morph = true;
     bool compact_density = false;
     bool bypass_with_ctrl_alt = true;
+
+    // UX Tweaks (v0.2.0)
+    bool auto_copy_on_highlight = false;         // Auto-copy highlighted file path in Explorer / Local Shell & popup
+    AutoCopyFormat auto_copy_format = AutoCopyFormat::WindowsPath;
+    uint32_t auto_copy_dwell_ms = 250;           // Debounce dwell before auto-copying highlighted selection
+    bool auto_copy_preserve_non_paths = true;    // Smart Clipboard Guard: don't clobber non-path clipboard text
+    bool click_header_copies_path = true;        // Click popup summary header to copy path (Shift+Click: filename)
+    bool middle_click_runs_shift_verb = true;    // Middle-click any item to trigger its Shift/elevated alternate verb
+    bool hover_opens_submenus = true;            // Open submenus smoothly on hover
+    uint32_t hover_submenu_ms = 160;
+    bool smart_edge_flip = true;                 // Flip icon strip to bottom when spawning near lower screen edge
+    bool enable_wow64_32bit_bridge = true;       // On 64-bit Windows, also attach 32-bit hook worker for WoW64 apps
 
     // Local shell & process targeting (works with StarDesktop, ModernShell, Cairo, file managers, Open/Save dialogs)
     std::vector<std::string> shell_allowlist = {
@@ -61,6 +80,8 @@ struct Config {
         "altap salamander.exe",
         "q-dir.exe",
         "starcontext.exe",
+        "starcontext-x86.exe",
+        "starcontext-xp.exe",
     };
 
     // Never inject into anti-cheat / fullscreen games or protected system processes
@@ -95,5 +116,9 @@ struct Config {
     bool save_to_file(const std::string& path) const;
     bool load_from_file(const std::string& path);
 };
+
+std::string format_auto_copy_paths(const SelectionContext& ctx, AutoCopyFormat fmt);
+bool looks_like_filesystem_path(const std::string& text);
+const char* auto_copy_format_label(AutoCopyFormat fmt);
 
 } // namespace starctx

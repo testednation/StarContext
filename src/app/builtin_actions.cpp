@@ -3,6 +3,9 @@
 #include "../common/hash.h"
 
 #include <shellapi.h>
+#include <shlobj.h>
+#include <exdisp.h>
+#include <servprov.h>
 #include <fstream>
 #include <vector>
 
@@ -28,6 +31,137 @@ bool copy_utf8_to_clipboard(HWND owner, const std::string& text) {
     }
     CloseClipboard();
     return true;
+}
+
+bool read_utf8_from_clipboard(HWND owner, std::string& out_text) {
+    out_text.clear();
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return true;
+    if (!OpenClipboard(owner)) return false;
+    HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+    if (hData) {
+        const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(hData));
+        if (ptr) {
+            out_text = wide_to_utf8(ptr);
+            GlobalUnlock(hData);
+        }
+    }
+    CloseClipboard();
+    return true;
+}
+
+bool auto_copy_selection_if_allowed(HWND owner, const SelectionContext& ctx, const Config& cfg,
+                                    std::string* out_copied) {
+    std::string formatted = format_auto_copy_paths(ctx, cfg.auto_copy_format);
+    if (formatted.empty()) return false;
+
+    std::string existing;
+    if (read_utf8_from_clipboard(owner, existing)) {
+        if (existing == formatted) {
+            if (out_copied) *out_copied = formatted;
+            return false; // Already copied — avoid unnecessary clipboard churn
+        }
+        if (cfg.auto_copy_preserve_non_paths && !looks_like_filesystem_path(existing)) {
+            return false; // Smart Clipboard Guard: preserve user's non-path text
+        }
+    }
+
+    if (copy_utf8_to_clipboard(owner, formatted)) {
+        if (out_copied) *out_copied = formatted;
+        return true;
+    }
+    return false;
+}
+
+bool query_foreground_shell_selection(std::vector<std::string>& out_paths, std::string& out_dir) {
+    out_paths.clear();
+    out_dir.clear();
+
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+
+    // Query XP-through-Win11 IShellWindows for the active Explorer / Desktop / Shell view
+    IShellWindows* psw = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER,
+                                IID_IShellWindows, reinterpret_cast<void**>(&psw))) || !psw) {
+        return false;
+    }
+
+    long count = 0;
+    psw->get_Count(&count);
+    for (long i = 0; i < count && out_paths.empty(); ++i) {
+        VARIANT vi;
+        VariantInit(&vi);
+        vi.vt = VT_I4;
+        vi.lVal = i;
+        IDispatch* pdisp = nullptr;
+        if (FAILED(psw->Item(vi, &pdisp)) || !pdisp) continue;
+
+        IWebBrowserApp* pwba = nullptr;
+        if (SUCCEEDED(pdisp->QueryInterface(IID_IWebBrowserApp, reinterpret_cast<void**>(&pwba))) && pwba) {
+            SHANDLE_PTR h = 0;
+            if (SUCCEEDED(pwba->get_HWND(&h)) && reinterpret_cast<HWND>(h) == fg) {
+                IServiceProvider* psp = nullptr;
+                if (SUCCEEDED(pwba->QueryInterface(IID_IServiceProvider, reinterpret_cast<void**>(&psp))) && psp) {
+                    IShellBrowser* psb = nullptr;
+                    if (SUCCEEDED(psp->QueryService(SID_STopLevelBrowser, IID_IShellBrowser,
+                                                    reinterpret_cast<void**>(&psb))) && psb) {
+                        IShellView* psv = nullptr;
+                        if (SUCCEEDED(psb->QueryActiveShellView(&psv)) && psv) {
+                            IFolderView* pfv = nullptr;
+                            if (SUCCEEDED(psv->QueryInterface(IID_IFolderView, reinterpret_cast<void**>(&pfv))) && pfv) {
+                                IPersistFolder2* ppf = nullptr;
+                                if (SUCCEEDED(pfv->GetFolder(IID_IPersistFolder2, reinterpret_cast<void**>(&ppf))) && ppf) {
+                                    PIDLIST_ABSOLUTE folderPidl = nullptr;
+                                    if (SUCCEEDED(ppf->GetCurFolder(&folderPidl)) && folderPidl) {
+                                        wchar_t dirBuf[MAX_PATH * 2]{};
+                                        if (SHGetPathFromIDListW(folderPidl, dirBuf)) {
+                                            out_dir = wide_to_utf8(dirBuf);
+                                        }
+                                        IShellFolder* psf = nullptr;
+                                        if (SUCCEEDED(ppf->QueryInterface(IID_IShellFolder, reinterpret_cast<void**>(&psf))) && psf) {
+                                            IEnumIDList* penum = nullptr;
+                                            if (SUCCEEDED(pfv->Items(SVGIO_SELECTION, IID_IEnumIDList,
+                                                                     reinterpret_cast<void**>(&penum))) && penum) {
+                                                PITEMID_CHILD child = nullptr;
+                                                ULONG fetched = 0;
+                                                while (penum->Next(1, &child, &fetched) == S_OK && fetched == 1) {
+                                                    STRRET sr{};
+                                                    if (SUCCEEDED(psf->GetDisplayNameOf(child, SHGDN_FORPARSING, &sr))) {
+                                                        wchar_t itemBuf[MAX_PATH * 2]{};
+                                                        if (sr.uType == STRRET_WSTR && sr.pOleStr) {
+                                                            wcsncpy(itemBuf, sr.pOleStr, MAX_PATH * 2 - 1);
+                                                            CoTaskMemFree(sr.pOleStr);
+                                                        } else if (sr.uType == STRRET_CSTR) {
+                                                            MultiByteToWideChar(CP_ACP, 0, sr.cStr, -1, itemBuf, MAX_PATH * 2);
+                                                        }
+                                                        if (itemBuf[0]) out_paths.push_back(wide_to_utf8(itemBuf));
+                                                    }
+                                                    CoTaskMemFree(child);
+                                                }
+                                                penum->Release();
+                                            }
+                                            psf->Release();
+                                        }
+                                        CoTaskMemFree(folderPidl);
+                                    }
+                                    ppf->Release();
+                                }
+                                pfv->Release();
+                            }
+                            psv->Release();
+                        }
+                        psb->Release();
+                    }
+                    psp->Release();
+                }
+            }
+            pwba->Release();
+        }
+        pdisp->Release();
+    }
+
+    psw->Release();
+    return !out_paths.empty();
 }
 
 static bool compute_file_hash(const std::string& path, bool sha256_mode, std::string& out_hex) {

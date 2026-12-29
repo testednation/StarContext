@@ -187,4 +187,37 @@ void apply_dwm_styling(HWND hwnd, const ThemePalette& theme, bool rounded_popup)
     FreeLibrary(hDwm);
 }
 
+bool is_windows_xp_or_older() {
+#ifdef STARCONTEXT_XP
+    OSVERSIONINFOW osv{};
+    osv.dwOSVersionInfoSize = sizeof(osv);
+    if (GetVersionExW(&osv)) {
+        return osv.dwMajorVersion < 6;
+    }
+    return true;
+#else
+    DWORD ver = GetVersion();
+    DWORD major = LOBYTE(LOWORD(ver));
+    return major < 6;
+#endif
+}
+
+const wchar_t* ui_font_face() {
+    return is_windows_xp_or_older() ? L"Tahoma" : L"Segoe UI";
+}
+
+const wchar_t* mono_font_face() {
+    return is_windows_xp_or_older() ? L"Courier New" : L"Consolas";
+}
+
+const char* build_arch_label() {
+#ifdef _WIN64
+    return "Win64 (x64) + WoW64 32-bit";
+#elif defined(STARCONTEXT_XP)
+    return "Win32 XP SP3 (5.01)";
+#else
+    return "Win32 (x86)";
+#endif
+}
+
 } // namespace starctx

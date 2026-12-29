@@ -54,13 +54,28 @@ jobs:
             Write-Host "  [Zero-Dep PASS] $leaf"
           }
 
+          function Audit-Xp($objdump, $pe) {
+            Audit-ZeroDep $objdump $pe
+            $leaf = Split-Path -Leaf $pe
+            $dump = & $objdump -p $pe | Out-String
+            if ($dump -notmatch 'MajorSubsystemVersion\s+5') {
+              throw "XP PE subsystem version not 5.01 in $leaf"
+            }
+            foreach ($pat in @('bcrypt\.dll','dwmapi\.dll','api-ms-win','GetTickCount64','SHGetKnownFolderPath','GetDpiForWindow','InitOnceExecuteOnce')) {
+              if ($dump -match $pat) {
+                throw "XP forbidden static import ($pat) detected in $leaf"
+              }
+            }
+            Write-Host "  [XP SP3 Audit PASS] $leaf"
+          }
+
           $commonSrcs = @('src/common/menu_model.cpp', 'src/common/config.cpp')
           $appSrcs = @(
             'src/app/main.cpp', 'src/app/themes.cpp', 'src/app/shell_enum.cpp',
             'src/app/builtin_actions.cpp', 'src/app/popup_window.cpp', 'src/app/studio_window.cpp'
           ) + $commonSrcs
           $hookSrcs = @('src/hook/hook_dll.cpp') + $commonSrcs
-          $winLibs = @('-lgdi32','-luser32','-lshell32','-lole32','-luuid','-ladvapi32','-lshlwapi','-lcomctl32')
+          $winLibs = @('-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-ladvapi32','-lshlwapi','-lcomctl32')
           $staticTail = @('-Wl,-Bstatic','-lstdc++','-lpthread','-Wl,-Bdynamic')
 
           foreach ($t in @('x64','x86','xp')) {
@@ -88,14 +103,22 @@ jobs:
             & $gxx -shared $common $subDll $hookSrcs -o "bin/$dllName" -luser32 -ladvapi32 -lshlwapi $staticTail
             if ($LASTEXITCODE -ne 0) { throw "DLL build failed ($t)" }
 
-            Audit-ZeroDep $objdump "bin/$exeName"
-            Audit-ZeroDep $objdump "bin/$dllName"
+            if ($isXp) {
+              Audit-Xp $objdump "bin/$exeName"
+              Audit-Xp $objdump "bin/$dllName"
+            } else {
+              Audit-ZeroDep $objdump "bin/$exeName"
+              Audit-ZeroDep $objdump "bin/$dllName"
+            }
           }
 
-          Write-Host "Running Windows x64 runtime self-test..."
+          Write-Host "Running Windows x64, x86, and XP SP3 runtime self-tests..."
           Push-Location bin
-          & .\StarContext.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Self-test failed" }
+          foreach ($exe in @('.\StarContext.exe', '.\StarContext-x86.exe', '.\StarContext-xp.exe')) {
+            Write-Host "Testing $exe..."
+            & $exe --self-test
+            if ($LASTEXITCODE -ne 0) { throw "Self-test failed for $exe" }
+          }
           Pop-Location
 
       - name: Build Inno Setup Installer & Portable ZIP

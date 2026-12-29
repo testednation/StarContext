@@ -292,6 +292,73 @@ void Config::apply_rules_and_merge(MenuModel& model, const std::vector<MenuItem>
     }
 }
 
+std::string format_auto_copy_paths(const SelectionContext& ctx, AutoCopyFormat fmt) {
+    std::vector<std::string> targets = ctx.paths;
+    if (targets.empty() && !ctx.directory.empty()) {
+        targets.push_back(ctx.directory);
+    }
+    if (targets.empty()) return {};
+
+    auto format_one = [&](const std::string& p) -> std::string {
+        switch (fmt) {
+        case AutoCopyFormat::QuotedPath:
+            return "\"" + p + "\"";
+        case AutoCopyFormat::PosixPath: {
+            SelectionContext tmp;
+            tmp.paths = {p};
+            return expand_template("{posix_path}", tmp);
+        }
+        case AutoCopyFormat::FilenameOnly: {
+            size_t slash = p.find_last_of("\\/");
+            return (slash == std::string::npos) ? p : p.substr(slash + 1);
+        }
+        case AutoCopyFormat::WindowsPath:
+        default:
+            return p;
+        }
+    };
+
+    std::string out;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (i > 0) out += "\r\n";
+        out += format_one(targets[i]);
+    }
+    return out;
+}
+
+bool looks_like_filesystem_path(const std::string& text) {
+    if (text.empty()) return true; // Empty clipboard is safe to populate
+    // Trim leading whitespace and optional surrounding quotes
+    size_t start = 0;
+    while (start < text.size() && (text[start] == ' ' || text[start] == '\t' || text[start] == '\r' || text[start] == '\n')) ++start;
+    if (start >= text.size()) return true;
+    size_t end = text.find_first_of("\r\n", start);
+    std::string first = (end == std::string::npos) ? text.substr(start) : text.substr(start, end - start);
+    if (first.size() >= 2 && first.front() == '"' && first.back() == '"') {
+        first = first.substr(1, first.size() - 2);
+    }
+    // Windows drive path: C:\... or C:/...
+    if (first.size() >= 3 && std::isalpha(static_cast<unsigned char>(first[0])) && first[1] == ':' &&
+        (first[2] == '\\' || first[2] == '/')) {
+        return true;
+    }
+    // UNC network share: \\server\share
+    if (first.size() >= 4 && first[0] == '\\' && first[1] == '\\') return true;
+    // POSIX / WSL path: /mnt/c/... or /home/...
+    if (first.size() >= 2 && first[0] == '/') return true;
+    return false;
+}
+
+const char* auto_copy_format_label(AutoCopyFormat fmt) {
+    switch (fmt) {
+    case AutoCopyFormat::QuotedPath:   return "Quoted Path";
+    case AutoCopyFormat::PosixPath:    return "POSIX / WSL";
+    case AutoCopyFormat::FilenameOnly: return "Filename Only";
+    case AutoCopyFormat::WindowsPath:
+    default:                           return "Windows Path";
+    }
+}
+
 std::string Config::serialize_ini() const {
     std::ostringstream oss;
     oss << "[general]\n";
@@ -307,6 +374,18 @@ std::string Config::serialize_ini() const {
     oss << "enable_shift_morph=" << (enable_shift_morph ? 1 : 0) << "\n";
     oss << "compact_density=" << (compact_density ? 1 : 0) << "\n";
     oss << "bypass_with_ctrl_alt=" << (bypass_with_ctrl_alt ? 1 : 0) << "\n\n";
+
+    oss << "[ux_tweaks]\n";
+    oss << "auto_copy_on_highlight=" << (auto_copy_on_highlight ? 1 : 0) << "\n";
+    oss << "auto_copy_format=" << static_cast<int>(auto_copy_format) << "\n";
+    oss << "auto_copy_dwell_ms=" << auto_copy_dwell_ms << "\n";
+    oss << "auto_copy_preserve_non_paths=" << (auto_copy_preserve_non_paths ? 1 : 0) << "\n";
+    oss << "click_header_copies_path=" << (click_header_copies_path ? 1 : 0) << "\n";
+    oss << "middle_click_runs_shift_verb=" << (middle_click_runs_shift_verb ? 1 : 0) << "\n";
+    oss << "hover_opens_submenus=" << (hover_opens_submenus ? 1 : 0) << "\n";
+    oss << "hover_submenu_ms=" << hover_submenu_ms << "\n";
+    oss << "smart_edge_flip=" << (smart_edge_flip ? 1 : 0) << "\n";
+    oss << "enable_wow64_32bit_bridge=" << (enable_wow64_32bit_bridge ? 1 : 0) << "\n\n";
 
     oss << "[shell_allowlist]\n";
     for (const auto& s : shell_allowlist) oss << "proc=" << s << "\n";
@@ -350,6 +429,20 @@ bool Config::load_from_ini_text(const std::string& text) {
             else if (k == "enable_shift_morph") enable_shift_morph = (v == "1" || v == "true");
             else if (k == "compact_density") compact_density = (v == "1" || v == "true");
             else if (k == "bypass_with_ctrl_alt") bypass_with_ctrl_alt = (v == "1" || v == "true");
+        } else if (section == "ux_tweaks") {
+            if (k == "auto_copy_on_highlight") auto_copy_on_highlight = (v == "1" || v == "true");
+            else if (k == "auto_copy_format") {
+                int fv = std::stoi(v);
+                if (fv >= 0 && fv <= 3) auto_copy_format = static_cast<AutoCopyFormat>(fv);
+            }
+            else if (k == "auto_copy_dwell_ms") auto_copy_dwell_ms = static_cast<uint32_t>(std::stoul(v));
+            else if (k == "auto_copy_preserve_non_paths") auto_copy_preserve_non_paths = (v == "1" || v == "true");
+            else if (k == "click_header_copies_path") click_header_copies_path = (v == "1" || v == "true");
+            else if (k == "middle_click_runs_shift_verb") middle_click_runs_shift_verb = (v == "1" || v == "true");
+            else if (k == "hover_opens_submenus") hover_opens_submenus = (v == "1" || v == "true");
+            else if (k == "hover_submenu_ms") hover_submenu_ms = static_cast<uint32_t>(std::stoul(v));
+            else if (k == "smart_edge_flip") smart_edge_flip = (v == "1" || v == "true");
+            else if (k == "enable_wow64_32bit_bridge") enable_wow64_32bit_bridge = (v == "1" || v == "true");
         } else if (section == "shell_allowlist" && k == "proc") {
             if (!cleared_allow) { shell_allowlist.clear(); cleared_allow = true; }
             shell_allowlist.push_back(v);

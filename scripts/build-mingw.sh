@@ -67,7 +67,7 @@ HOOK_SRCS=(
     "${COMMON_SRCS[@]}"
 )
 
-WIN_LIBS=(-lgdi32 -luser32 -lshell32 -lole32 -luuid -ladvapi32 -lshlwapi -lcomctl32)
+WIN_LIBS=(-lgdi32 -luser32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lshlwapi -lcomctl32)
 STATIC_TAIL=(-Wl,-Bstatic -lstdc++ -lpthread -Wl,-Bdynamic)
 
 build_target() {
@@ -114,7 +114,7 @@ build_target "x64" "x86_64-w64-mingw32" "StarContext.exe"     "StarContextHook64
 build_target "x86" "i686-w64-mingw32"   "StarContext-x86.exe" "StarContextHook32.dll" "0"
 build_target "xp"  "i686-w64-mingw32"   "StarContext-xp.exe"  "StarContextHookXP.dll" "1"
 
-echo "=== [3/5] Running Wine x64 runtime self-test ==="
+echo "=== [3/5] Running Wine runtime self-tests ==="
 if command -v wine >/dev/null 2>&1; then
     (cd bin && WINEDEBUG=-all xvfb-run -a wine StarContext.exe --self-test)
 fi

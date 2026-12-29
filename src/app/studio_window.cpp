@@ -68,7 +68,7 @@ MenuModel build_simulated_menu_model(const StudioAppState& st) {
         break;
     default:
         ctx.kind = ContextKind::File;
-        ctx.paths = {"C:\\Downloads\\StarContext-0.1.0-Setup.exe"};
+        ctx.paths = {"C:\\Downloads\\StarContext-" STARCONTEXT_VERSION_STR "-Setup.exe"};
         ctx.directory = "C:\\Downloads";
         ctx.host_process = st.shell_info.is_custom_local_shell ? st.shell_info.active_shell_exe : "StarDesktop.exe";
         ctx.total_bytes = 14892032;
@@ -92,6 +92,7 @@ enum StudioHitId {
     HIT_TAB_DESIGNER = 100,
     HIT_TAB_PROFILER = 101,
     HIT_TAB_SHELLS   = 102,
+    HIT_TAB_UX_XP    = 103,
     HIT_BTN_TEST_POPUP = 200,
     HIT_BTN_SAVE_CFG   = 201,
     HIT_BTN_WIN11_UNIF = 202,
@@ -101,9 +102,18 @@ enum StudioHitId {
     HIT_TOGGLE_FILTER  = 206,
     HIT_TOGGLE_COMPACT = 207,
     HIT_TOGGLE_BADGES  = 208,
+    HIT_UX_AUTOCOPY    = 209,
+    HIT_UX_CLIPGUARD   = 210,
+    HIT_UX_HDRCOPY     = 211,
+    HIT_UX_MIDSHIFT    = 212,
+    HIT_UX_HOVERSUB    = 213,
+    HIT_UX_EDGEFLIP    = 214,
+    HIT_UX_WOW64       = 215,
+    HIT_UX_DWELL       = 216,
     HIT_SCOPE_BASE     = 300, // 300..304
     HIT_THEME_BASE     = 400, // 400..405
     HIT_SIM_BASE       = 500, // 500..504
+    HIT_COPYFMT_BASE   = 600, // 600..603
 };
 
 void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& st) {
@@ -117,12 +127,14 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
     DeleteObject(bgBr);
 
     SetBkMode(hdc, TRANSPARENT);
-    HFONT fH1    = CreateFontW(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fH2    = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fBody  = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fBold  = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fSmall = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fMono  = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+    const wchar_t* face = ui_font_face();
+    const wchar_t* mono = mono_font_face();
+    HFONT fH1    = CreateFontW(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    HFONT fH2    = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    HFONT fBody  = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    HFONT fBold  = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    HFONT fSmall = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    HFONT fMono  = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, mono);
     HGDIOBJ oldFont = SelectObject(hdc, fBody);
 
     // ================= TOP HEADER BAR =================
@@ -152,11 +164,11 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
     SelectObject(hdc, fSmall);
     SetTextColor(hdc, theme.text_secondary);
     std::string shellLine = "v" STARCONTEXT_VERSION_STR " by " STARCONTEXT_PUBLISHER
-                            "   |   Active Local Shell: " +
-                            (st.shell_info.active_shell_exe.empty() ? std::string("explorer.exe") : st.shell_info.active_shell_exe) +
-                            "   |   Out-of-Process Unified Hook";
+                            "  |  " + std::string(build_arch_label()) +
+                            "  |  Local Shell: " +
+                            (st.shell_info.active_shell_exe.empty() ? std::string("explorer.exe") : st.shell_info.active_shell_exe);
     std::wstring wShellLine = utf8_to_wide(shellLine);
-    DrawTextW(hdc, wShellLine.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(hdc, wShellLine.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
     // Active status pill
     RECT statusPill = {width - 438, 18, width - 270, 48};
@@ -180,23 +192,24 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
     SetTextColor(hdc, theme.text_primary);
     DrawTextW(hdc, L"Save INI", -1, &btnSave, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    // ================= TAB STRIP =================
-    const wchar_t* tabs[3] = {
+    // ================= TAB STRIP (4 TABS) =================
+    const wchar_t* tabs[4] = {
         L"1. Menu Designer & Simulator",
         L"2. Extension Latency Profiler",
-        L"3. Local Shell & Hook Scope"
+        L"3. Local Shell & Hook Scope",
+        L"4. UX Tweaks & XP / 32-bit"
     };
     int tx = 20;
-    for (int i = 0; i < 3; ++i) {
-        int tw = 235;
+    for (int i = 0; i < 4; ++i) {
+        int tw = 210;
         RECT trc = {tx, 82, tx + tw, 114};
         bool active = (static_cast<int>(st.active_tab) == i);
         fill_rr(hdc, trc, 8, active ? theme.accent_soft : theme.bg_surface, active ? theme.accent : theme.border, true);
         g_studio_hits.push_back({trc, HIT_TAB_DESIGNER + i});
-        SelectObject(hdc, active ? fBold : fBody);
+        SelectObject(hdc, active ? fBold : fSmall);
         SetTextColor(hdc, active ? theme.accent : theme.text_secondary);
         DrawTextW(hdc, tabs[i], -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        tx += tw + 10;
+        tx += tw + 8;
     }
 
     // ================= MAIN TWO-COLUMN BODY =================
@@ -377,7 +390,7 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
             DrawTextW(hdc, wb.c_str(), -1, &brc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             py += 48;
         }
-    } else {
+    } else if (st.active_tab == StudioTab::LocalShellHooks) {
         RECT sec = {px, py, px + pw, py + 26};
         SelectObject(hdc, fH2);
         SetTextColor(hdc, theme.text_primary);
@@ -422,7 +435,119 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
                   L"StarContext_TrackPopupMenuEx(hMenu, flags, pt.x, pt.y, hwnd, nullptr);\n"
                   L"// Or invoke from any local shell / terminal / hotkey:\n"
                   L"StarContext.exe --show \"C:\\path\\to\\file.exe\" --at 640,360",
-                  -1, &sdkCode, DT_LEFT | DT_TOP);
+                  -1, &sdkCode, DT_LEFT | DT_TOP | DT_NOPREFIX);
+    } else {
+        // Tab 4: UX Tweaks & 32-bit / Windows XP SP3 Support
+        RECT sec1 = {px, py, px + pw, py + 24};
+        SelectObject(hdc, fH2);
+        SetTextColor(hdc, theme.text_primary);
+        DrawTextW(hdc, L"Auto-Copy File Path on Highlight & Clipboard UX Tweaks", -1, &sec1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        py += 30;
+
+        int cw = (pw - 12) / 2;
+        draw_toggle(px, py, cw,
+                    L"Auto-Copy File Path on Highlight",
+                    L"Copies highlighted file path in Explorer, Local Shell & popup automatically",
+                    st.cfg.auto_copy_on_highlight, HIT_UX_AUTOCOPY);
+        draw_toggle(px + cw + 12, py, cw,
+                    L"Smart Clipboard Guard (Protect Text)",
+                    L"Only auto-replaces empty or path clipboards; never clobbers copied text",
+                    st.cfg.auto_copy_preserve_non_paths, HIT_UX_CLIPGUARD);
+        py += 48;
+
+        // Auto-Copy Path Format pills + Dwell Delay button
+        RECT fmtLbl = {px, py + 6, px + 150, py + 26};
+        SelectObject(hdc, fBold);
+        SetTextColor(hdc, theme.text_secondary);
+        DrawTextW(hdc, L"Auto-Copy Format:", -1, &fmtLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        const wchar_t* fmts[4] = {L"Windows Path", L"Quoted Path", L"POSIX / WSL", L"Filename Only"};
+        int fx = px + 148;
+        int fw = 126;
+        for (int i = 0; i < 4; ++i) {
+            RECT fbtn = {fx, py, fx + fw, py + 30};
+            bool sel = (static_cast<int>(st.cfg.auto_copy_format) == i);
+            fill_rr(hdc, fbtn, 6, sel ? theme.accent : theme.bg_panel, sel ? theme.accent : theme.border, true);
+            g_studio_hits.push_back({fbtn, HIT_COPYFMT_BASE + i});
+            SelectObject(hdc, sel ? fBold : fSmall);
+            SetTextColor(hdc, sel ? (theme.is_dark ? RGB(10, 14, 22) : RGB(255, 255, 255)) : theme.text_primary);
+            DrawTextW(hdc, fmts[i], -1, &fbtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            fx += fw + 6;
+        }
+        RECT dwellBtn = {fx + 4, py, px + pw, py + 30};
+        fill_rr(hdc, dwellBtn, 6, theme.accent_soft, theme.accent, true);
+        g_studio_hits.push_back({dwellBtn, HIT_UX_DWELL});
+        char dwBuf[48];
+        std::snprintf(dwBuf, sizeof(dwBuf), "Dwell: %ums", st.cfg.auto_copy_dwell_ms);
+        SelectObject(hdc, fBold);
+        SetTextColor(hdc, theme.accent);
+        std::wstring wdw = utf8_to_wide(dwBuf);
+        DrawTextW(hdc, wdw.c_str(), -1, &dwellBtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        py += 42;
+
+        // Additional Power UX Tweaks (2-column grid)
+        draw_toggle(px, py, cw,
+                    L"Click Header to Copy Path (Ctrl+C)",
+                    L"Left-click popup header to copy path; Shift+Click copies filename only",
+                    st.cfg.click_header_copies_path, HIT_UX_HDRCOPY);
+        draw_toggle(px + cw + 12, py, cw,
+                    L"Middle-Click Runs Shift / Admin Verb",
+                    L"Middle-click any menu item to invoke its elevated / Shift-morphed action",
+                    st.cfg.middle_click_runs_shift_verb, HIT_UX_MIDSHIFT);
+        py += 48;
+
+        draw_toggle(px, py, cw,
+                    L"Hover-to-Open Submenus (160ms)",
+                    L"Smooth cascading submenu hover trigger with keyboard navigation",
+                    st.cfg.hover_opens_submenus, HIT_UX_HOVERSUB);
+        draw_toggle(px + cw + 12, py, cw,
+                    L"Smart Screen-Edge Strip Flip",
+                    L"Flips quick-action icon bar to bottom when spawning near screen bottom",
+                    st.cfg.smart_edge_flip, HIT_UX_EDGEFLIP);
+        py += 48;
+
+        draw_toggle(px, py, cw,
+                    L"Compact / Classic XP Density Mode",
+                    L"Tighter row height (26px) & narrower popup ideal for XP / power users",
+                    st.cfg.compact_density, HIT_TOGGLE_COMPACT);
+        draw_toggle(px + cw + 12, py, cw,
+                    L"WoW64 32-Bit Hook Bridge (x86 Apps)",
+                    L"Spawns StarContext-x86.exe worker on x64 Windows to hook 32-bit apps",
+                    st.cfg.enable_wow64_32bit_bridge, HIT_UX_WOW64);
+        py += 54;
+
+        // 32-bit & Windows XP SP3 Architecture Support Card
+        RECT xpCard = {px, py, px + pw, leftPanel.bottom - 16};
+        fill_rr(hdc, xpCard, 9, theme.bg_panel, theme.border, true);
+        RECT xpHdr = {xpCard.left + 12, xpCard.top + 8, xpCard.right - 12, xpCard.top + 26};
+        SelectObject(hdc, fBold);
+        SetTextColor(hdc, theme.accent);
+        DrawTextW(hdc, L"Native 32-Bit (x86) & Windows XP SP3 (Subsystem 5.01) Architecture Matrix", -1, &xpHdr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        const wchar_t* rows[3][3] = {
+            {L"Win64 (x64)",       L"StarContext.exe + StarContextHook64.dll",     L"Vista - Win11 x64 | Zero-Dep + WoW64 Bridge"},
+            {L"Win32 (x86)",       L"StarContext-x86.exe + StarContextHook32.dll", L"Vista - Win11 32-bit & WoW64 32-bit Shell Apps"},
+            {L"Windows XP SP3+",   L"StarContext-xp.exe + StarContextHookXP.dll",  L"Subsystem 5.01 | Tahoma Font | Zero Vista+ Imports"}
+        };
+        int ry = xpCard.top + 32;
+        for (int i = 0; i < 3 && ry + 22 < xpCard.bottom - 4; ++i) {
+            RECT c1 = {xpCard.left + 12, ry, xpCard.left + 140, ry + 20};
+            fill_rr(hdc, c1, 5, theme.badge_ok_bg, theme.badge_ok_fg, false);
+            SelectObject(hdc, fBold);
+            SetTextColor(hdc, theme.badge_ok_fg);
+            DrawTextW(hdc, rows[i][0], -1, &c1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            RECT c2 = {xpCard.left + 150, ry, xpCard.left + 445, ry + 20};
+            SelectObject(hdc, fMono);
+            SetTextColor(hdc, theme.text_primary);
+            DrawTextW(hdc, rows[i][1], -1, &c2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            RECT c3 = {xpCard.left + 450, ry, xpCard.right - 10, ry + 20};
+            SelectObject(hdc, fSmall);
+            SetTextColor(hdc, theme.text_secondary);
+            DrawTextW(hdc, rows[i][2], -1, &c3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            ry += 28;
+        }
     }
 
     // ================= RIGHT PANEL: LIVE UNIFIED POPUP PREVIEW =================
@@ -442,6 +567,7 @@ void draw_studio_surface(HDC hdc, int width, int height, const StudioAppState& s
     pstate.hover_pin = 4; // Highlight Copy Path in icon strip
     pstate.shift_held = st.preview_shift_held;
     pstate.filter_query = st.preview_filter;
+    pstate.auto_copied_badge = st.cfg.auto_copy_on_highlight;
     PopupMetrics pm = measure_popup_surface(model, st.cfg, pstate);
 
     int availW = static_cast<int>(rightPanel.right - rightPanel.left) - 24;
@@ -577,7 +703,7 @@ LRESULT CALLBACK StudioWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         for (const auto& hr : g_studio_hits) {
             if (!PtInRect(&hr.rc, pt)) continue;
             int id = hr.id;
-            if (id >= HIT_TAB_DESIGNER && id <= HIT_TAB_SHELLS) {
+            if (id >= HIT_TAB_DESIGNER && id <= HIT_TAB_UX_XP) {
                 st->active_tab = static_cast<StudioTab>(id - HIT_TAB_DESIGNER);
             } else if (id >= HIT_SIM_BASE && id < HIT_SIM_BASE + 5) {
                 st->sim_context_idx = id - HIT_SIM_BASE;
@@ -597,8 +723,45 @@ LRESULT CALLBACK StudioWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 st->cfg.show_header_summary = !st->cfg.show_header_summary;
             } else if (id == HIT_TOGGLE_FILTER) {
                 st->cfg.enable_type_to_filter = !st->cfg.enable_type_to_filter;
+            } else if (id == HIT_TOGGLE_COMPACT) {
+                st->cfg.compact_density = !st->cfg.compact_density;
+                st->status_banner = st->cfg.compact_density ? "Enabled Compact / Classic XP Density Mode" : "Switched to Standard Density";
             } else if (id == HIT_TOGGLE_BADGES) {
                 st->cfg.show_latency_badges = !st->cfg.show_latency_badges;
+            } else if (id == HIT_UX_AUTOCOPY) {
+                st->cfg.auto_copy_on_highlight = !st->cfg.auto_copy_on_highlight;
+                st->status_banner = st->cfg.auto_copy_on_highlight
+                                        ? "Auto-Copy File Path on Highlight: ENABLED (with Smart Clipboard Guard)"
+                                        : "Auto-Copy File Path on Highlight: DISABLED";
+            } else if (id == HIT_UX_CLIPGUARD) {
+                st->cfg.auto_copy_preserve_non_paths = !st->cfg.auto_copy_preserve_non_paths;
+                st->status_banner = st->cfg.auto_copy_preserve_non_paths
+                                        ? "Smart Clipboard Guard ON: non-path clipboard text is protected"
+                                        : "Smart Clipboard Guard OFF: highlight always copies path";
+            } else if (id == HIT_UX_HDRCOPY) {
+                st->cfg.click_header_copies_path = !st->cfg.click_header_copies_path;
+            } else if (id == HIT_UX_MIDSHIFT) {
+                st->cfg.middle_click_runs_shift_verb = !st->cfg.middle_click_runs_shift_verb;
+            } else if (id == HIT_UX_HOVERSUB) {
+                st->cfg.hover_opens_submenus = !st->cfg.hover_opens_submenus;
+            } else if (id == HIT_UX_EDGEFLIP) {
+                st->cfg.smart_edge_flip = !st->cfg.smart_edge_flip;
+            } else if (id == HIT_UX_WOW64) {
+                st->cfg.enable_wow64_32bit_bridge = !st->cfg.enable_wow64_32bit_bridge;
+                st->status_banner = st->cfg.enable_wow64_32bit_bridge
+                                        ? "WoW64 32-Bit Hook Bridge enabled for x86 apps on 64-bit Windows"
+                                        : "WoW64 32-Bit Hook Bridge disabled";
+            } else if (id == HIT_UX_DWELL) {
+                static const uint32_t kDwells[4] = {0, 150, 250, 500};
+                int next = 0;
+                for (int i = 0; i < 4; ++i) {
+                    if (st->cfg.auto_copy_dwell_ms == kDwells[i]) { next = (i + 1) % 4; break; }
+                }
+                st->cfg.auto_copy_dwell_ms = kDwells[next];
+                st->status_banner = "Auto-Copy highlight dwell set to " + std::to_string(st->cfg.auto_copy_dwell_ms) + " ms";
+            } else if (id >= HIT_COPYFMT_BASE && id < HIT_COPYFMT_BASE + 4) {
+                st->cfg.auto_copy_format = static_cast<AutoCopyFormat>(id - HIT_COPYFMT_BASE);
+                st->status_banner = std::string("Auto-Copy path format: ") + auto_copy_format_label(st->cfg.auto_copy_format);
             } else if (id == HIT_BTN_WIN11_UNIF) {
                 st->cfg.unified_win11_menu = !st->cfg.unified_win11_menu;
                 set_win11_unified_classic_mode(st->cfg.unified_win11_menu);

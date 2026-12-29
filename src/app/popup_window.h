@@ -13,6 +13,7 @@ struct PopupRenderState {
     bool shift_held = false;
     std::string filter_query;
     bool strip_at_bottom = false;
+    bool auto_copied_badge = false; // Shows subtle "PATH COPIED" pill when auto-copy on highlight triggers
 };
 
 struct PopupMetrics {

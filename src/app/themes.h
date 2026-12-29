@@ -39,4 +39,10 @@ bool system_prefers_dark_mode();
 // (safe no-op on Windows XP SP3 / Wine with zero static dwmapi.dll import!)
 void apply_dwm_styling(HWND hwnd, const ThemePalette& theme, bool rounded_popup);
 
+// Runtime Windows XP / Server 2003 font & architecture helpers (XP lacks Segoe UI & Consolas by default)
+bool is_windows_xp_or_older();
+const wchar_t* ui_font_face();
+const wchar_t* mono_font_face();
+const char* build_arch_label();
+
 } // namespace starctx
