@@ -22,7 +22,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequiredOverridesAllowed=dialog
-MinVersion=5.01sp3
+MinVersion=6.1
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut for StarContext Studio"; GroupDescription: "Shortcuts:"
@@ -31,19 +31,19 @@ Name: "autocopy"; Description: "Enable Auto-Copy File Path on Highlight (with Sm
 Name: "win11unified"; Description: "Enable Windows 11 Unified Single-Tier Menu (removes 'Show more options')"; GroupDescription: "Integration:"; MinVersion: 10.0.22000
 
 [Files]
-; 64-bit Windows (Vista - Win11 x64): install native x64 + 32-bit WoW64 bridge worker & hook DLL
+; 64-bit Windows (Win7 - Win11 x64): install native x64 + 32-bit WoW64 bridge worker & hook DLL
 Source: "bin\StarContext.exe"; DestDir: "{app}"; Check: Is64BitInstallMode; Flags: ignoreversion
 Source: "bin\StarContextHook64.dll"; DestDir: "{app}"; Check: Is64BitInstallMode; Flags: ignoreversion
 Source: "bin\StarContext-x86.exe"; DestDir: "{app}"; Check: Is64BitInstallMode; Flags: ignoreversion
 Source: "bin\StarContextHook32.dll"; DestDir: "{app}"; Check: Is64BitInstallMode; Flags: ignoreversion
 
-; 32-bit Windows (Vista - Win11 x86)
-Source: "bin\StarContext-x86.exe"; DestDir: "{app}"; DestName: "StarContext.exe"; Check: not Is64BitInstallMode; MinVersion: 6.0; Flags: ignoreversion
-Source: "bin\StarContextHook32.dll"; DestDir: "{app}"; Check: not Is64BitInstallMode; MinVersion: 6.0; Flags: ignoreversion
+; 32-bit Windows (Win7 - Win11 x86)
+Source: "bin\StarContext-x86.exe"; DestDir: "{app}"; DestName: "StarContext.exe"; Check: not Is64BitInstallMode; Flags: ignoreversion
+Source: "bin\StarContextHook32.dll"; DestDir: "{app}"; Check: not Is64BitInstallMode; Flags: ignoreversion
 
-; Windows XP SP3 / Server 2003 (32-bit, Subsystem 5.01, zero Vista+ imports)
-Source: "bin\StarContext-xp.exe"; DestDir: "{app}"; DestName: "StarContext.exe"; OnlyBelowVersion: 6.0; Flags: ignoreversion
-Source: "bin\StarContextHookXP.dll"; DestDir: "{app}"; OnlyBelowVersion: 6.0; Flags: ignoreversion
+; Windows XP SP3 / Server 2003 portable binaries (Subsystem 5.01, zero Vista+ imports)
+Source: "bin\StarContext-xp.exe"; DestDir: "{app}\legacy"; Flags: ignoreversion
+Source: "bin\StarContextHookXP.dll"; DestDir: "{app}\legacy"; Flags: ignoreversion
 
 ; Local Shell C SDK & Docs
 Source: "src\sdk\starcontext_api.h"; DestDir: "{app}\sdk"; Flags: ignoreversion
