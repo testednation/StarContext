@@ -72,7 +72,7 @@ jobs:
           $commonSrcs = @('src/common/menu_model.cpp', 'src/common/config.cpp')
           $appSrcs = @(
             'src/app/main.cpp', 'src/app/themes.cpp', 'src/app/shell_enum.cpp',
-            'src/app/builtin_actions.cpp', 'src/app/popup_window.cpp', 'src/app/studio_window.cpp'
+            'src/app/builtin_actions.cpp', 'src/app/popup_window.cpp', 'src/app/studio_window.cpp', 'src/app/sys_replace.cpp', 'src/app/trusted_installer.cpp'
           ) + $commonSrcs
           $hookSrcs = @('src/hook/hook_dll.cpp') + $commonSrcs
           $winLibs = @('-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-ladvapi32','-lshlwapi','-lcomctl32')
