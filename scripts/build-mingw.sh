@@ -59,6 +59,8 @@ APP_SRCS=(
     src/app/builtin_actions.cpp
     src/app/popup_window.cpp
     src/app/studio_window.cpp
+    src/app/sys_replace.cpp
+    src/app/trusted_installer.cpp
     "${COMMON_SRCS[@]}"
 )
 

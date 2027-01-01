@@ -1,3 +1,4 @@
+#include "sys_replace.h"
 #include "../common/version.h"
 #include "../common/config.h"
 #include "../common/hash.h"
@@ -51,6 +52,11 @@ void print_usage() {
         "  StarContext.exe --theme=<id>                     Select theme (win11-mica-dark, win11-mica-light,\n"
         "                                                   starcontext-obsidian, nord-frost, classic-compact, high-contrast)\n"
         "  StarContext.exe --shot <out.bmp> [--tab=0..3]    Render 1280x800 showcase screenshot BMP\n"
+        "  StarContext.exe --sys-status [--test-root=<dir>]  Show system context-menu binaries & code-integrity state\\n"
+        "  StarContext.exe --sys-inspect <target>            List exports of shell32|explorerframe|windows.ui.fileexplorer|uxtheme\\n"
+        "  StarContext.exe --sys-gen-def <target> <outdir>   Generate proxy .def forwarding to <name>.orig.dll\\n"
+        "  StarContext.exe --sys-replace <target> <proxy.dll> [--dry-run] [--force]  Replace system file (backs up stock)\\n"
+        "  StarContext.exe --sys-restore <target>            Restore stock system file from backup\\n"
         "  StarContext.exe --self-test                      Run built-in verification self-tests\n",
         STARCONTEXT_VERSION_STR, STARCONTEXT_PUBLISHER, starctx::build_arch_label());
 }
@@ -482,6 +488,35 @@ int main(int argc, char** argv) {
             while (i + 1 < argc && argv[i + 1][0] != '-') {
                 show_paths.push_back(argv[++i]);
             }
+        } else if (arg.rfind("--sys-", 0) == 0) {
+            std::wstring root; bool dry = false, force = false;
+            std::vector<std::string> pos;
+            for (int j = i + 1; j < argc; ++j) {
+                std::string a = argv[j];
+                if (a.rfind("--test-root=", 0) == 0) root = starctx::utf8_to_wide(a.substr(12));
+                else if (a == "--dry-run") dry = true;
+                else if (a == "--force") force = true;
+                else pos.push_back(a);
+            }
+            std::string summary; int src = 0;
+            auto W = [](const std::string& x) { return starctx::utf8_to_wide(x); };
+            if (arg == "--sys-status") {
+                auto ci = starctx::query_code_integrity_status();
+                std::printf("Code Integrity: queried=%d enabled=%d testsigning=%d hvci/umci=%d\n", ci.queried, ci.ci_enabled, ci.test_signing, ci.hvci_umci);
+                for (const auto& t : starctx::query_all_system_targets(root))
+                    std::printf("  %-26s exists=%d replaced=%d exports=%zu %s\n     %s\n", t.id.c_str(), t.exists, t.backup_exists, t.export_count, t.full_path.c_str(), t.role_desc.c_str());
+            } else if (arg == "--sys-inspect" && pos.size() >= 1) {
+                src = starctx::inspect_system_binary(W(pos[0]), root, &summary);
+            } else if (arg == "--sys-gen-def" && pos.size() >= 2) {
+                src = starctx::generate_system_proxy_def(W(pos[0]), W(pos[1]), root, &summary);
+            } else if (arg == "--sys-replace" && pos.size() >= 2) {
+                src = starctx::replace_system_binary(W(pos[0]), W(pos[1]), root, dry, force, &summary);
+            } else if (arg == "--sys-restore" && pos.size() >= 1) {
+                src = starctx::restore_system_binary(W(pos[0]), root, &summary);
+            } else { std::printf("Invalid --sys-* usage; see --help\n"); src = 2; }
+            if (!summary.empty()) std::printf("%s\n", summary.c_str());
+            CoUninitialize();
+            return src;
         } else if (arg == "--win11-unified" && i + 1 < argc) {
             std::string v = starctx::to_lower_ascii(argv[++i]);
             bool en = (v == "on" || v == "1" || v == "true");
